@@ -1,6 +1,6 @@
 module github.com/skaphos/berth/tools
 
-go 1.27.2
+go 1.27.5
 
 tool (
 	github.com/elastic/crd-ref-docs

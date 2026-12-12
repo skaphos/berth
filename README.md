@@ -133,7 +133,7 @@ acquisition on the configured heartbeat cadence.
 
 ## Development
 
-Requires Go 1.27.2+. Task is declared as a Go tool in `tools/go.mod`, so no
+Requires Go 1.27.5+. Task is declared as a Go tool in `tools/go.mod`, so no
 separate Task installation is required.
 
 ```bash
