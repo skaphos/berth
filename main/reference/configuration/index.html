@@ -1191,7 +1191,7 @@ ping.</p>
 <tr>
 <td><code>--berth-api-server</code></td>
 <td>empty</td>
-<td>API server base URL. Required.</td>
+<td>API server base URL. Required. Must be <code>https://</code> with a real hostname and no query or fragment (lease paths are appended to it): the operator and every injected helper attach a bearer token to each request, so a plaintext URL would send it in cleartext. Rejected when the operator parses its flags, so the check applies whether or not the injection webhook is enabled.</td>
 </tr>
 <tr>
 <td><code>--berth-api-key</code></td>
@@ -1291,7 +1291,7 @@ ping.</p>
 <tr>
 <td><code>--injection-state-dir</code></td>
 <td><code>/berth</code></td>
-<td>Shared-volume mount path used by the injected init container and sidecar. Must be absolute.</td>
+<td>Shared-volume mount path used by the injected init container and sidecar. Must be absolute, already clean (no trailing slash, <code>.</code>, or <code>..</code>), not <code>/</code>, and not a system directory such as <code>/etc</code>, <code>/usr</code>, or <code>/var</code> — the volume would hide the image's own contents there. Nested paths like <code>/var/lib/berth</code> are fine.</td>
 </tr>
 <tr>
 <td><code>--injection-default-mode</code></td>

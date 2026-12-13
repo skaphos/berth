@@ -1169,8 +1169,23 @@ holder cannot impersonate another after that holder's lease expires. See
   holder goes silent for longer than the TTL, the lease is considered expired and
   becomes available to others.</li>
 <li><strong>Heartbeat</strong> (<code>heartbeatIntervalSeconds</code>) — how often the holder renews. The
-  heartbeat must be comfortably shorter than the TTL so a renewal or two can be
-  lost without losing the lease.</li>
+  heartbeat must be comfortably shorter than the TTL so a renewal can be lost
+  without losing the lease. For <strong>injected helpers</strong>, "comfortably" is enforced,
+  not advisory: a heartbeat above <strong>half the TTL</strong> is rejected, both by the
+  injection webhook at admission and by the helper's own validation. At
+  <code>heartbeat = ttl - 1s</code> the margin to server-side expiry is one second, so any
+  renewal slower than that leaves the server treating the lease as expired — a
+  transient hiccup becomes definitive loss, and enforcement or handover fires.
+  After a failed renewal the helper does not wait a full heartbeat: when the
+  midpoint of the remaining lease lifetime comes before the next heartbeat, it
+  retries then, so at exactly half the TTL a renewal that fails promptly is
+  retried while the lease is still live. The retry is best-effort, not a
+  guarantee: if the failed attempt itself used up most of the remaining time
+  (less than a quarter of a heartbeat left), no early retry is scheduled, and
+  the helper enforces at the local expiry deadline. Unset, the heartbeat
+  defaults to <code>ttl/3</code>. Operator-managed <code>BerthLease</code> resources are validated separately and
+  only require the heartbeat to be shorter than the TTL; keep it at or below
+  half the TTL there too for the same margin.</li>
 </ul>
 <p>A standby that does <em>not</em> hold the lease keeps retrying acquisition on an
 interval of <strong><code>min(heartbeat, ttl/3)</code></strong>. So worst-case failover time is bounded
