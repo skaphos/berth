@@ -147,11 +147,30 @@ func (c *InjectorConfig) Validate() error {
 // systemMountPaths are directories whose contents the workload image needs
 // intact. StateDir becomes the mountPath of an emptyDir, so mounting it over
 // one of these hides the image's own files in every opted-in pod — /etc would
-// take DNS and user resolution with it, /usr the binaries. Exact matches only:
-// /var/lib/berth is a perfectly good state dir, /var is not.
-var systemMountPaths = map[string]struct{}{
-	"/bin": {}, "/boot": {}, "/dev": {}, "/etc": {}, "/lib": {}, "/lib64": {},
-	"/proc": {}, "/root": {}, "/sbin": {}, "/sys": {}, "/usr": {}, "/var": {},
+// take DNS and user resolution with it, /usr the binaries. The whole subtree
+// is reserved, because a descendant is just as damaging: /usr/bin hides the
+// executables and /etc/ssl/certs the trust roots.
+var systemMountPaths = []string{
+	"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64",
+	"/proc", "/root", "/sbin", "/sys", "/usr",
+}
+
+// systemMountPathsExact are reserved only as themselves. /var holds image
+// data, but its subdirectories are where state belongs: /var/lib/berth is a
+// perfectly good state dir, /var is not.
+var systemMountPathsExact = map[string]struct{}{"/var": {}}
+
+// reservedSystemPath reports the system directory p would hide, if any.
+func reservedSystemPath(p string) (string, bool) {
+	if _, ok := systemMountPathsExact[p]; ok {
+		return p, true
+	}
+	for _, sys := range systemMountPaths {
+		if p == sys || strings.HasPrefix(p, sys+"/") {
+			return sys, true
+		}
+	}
+	return "", false
 }
 
 // validateMountableDir checks that p is usable as the shared state volume's
@@ -171,8 +190,8 @@ func validateMountableDir(field, p string) error {
 	if p == "/" {
 		return fmt.Errorf("injection webhook: %s must not be the container root %q", field, p)
 	}
-	if _, reserved := systemMountPaths[p]; reserved {
-		return fmt.Errorf("injection webhook: %s must not be the system directory %q; mounting the shared state volume there hides the image's own contents in every opted-in pod", field, p)
+	if sys, reserved := reservedSystemPath(p); reserved {
+		return fmt.Errorf("injection webhook: %s %q is inside the system directory %q; mounting the shared state volume there hides the image's own contents in every opted-in pod", field, p, sys)
 	}
 	return nil
 }

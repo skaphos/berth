@@ -359,6 +359,11 @@ func TestInjectorConfigValidate(t *testing.T) {
 		{"system state-dir etc", func(c *InjectorConfig) { c.StateDir = "/etc" }, true},
 		{"system state-dir var", func(c *InjectorConfig) { c.StateDir = "/var" }, true},
 		{"system state-dir usr", func(c *InjectorConfig) { c.StateDir = "/usr" }, true},
+		// A descendant hides just as much: the binaries, or the trust roots.
+		{"state-dir under usr", func(c *InjectorConfig) { c.StateDir = "/usr/bin" }, true},
+		{"state-dir under etc", func(c *InjectorConfig) { c.StateDir = "/etc/ssl/certs" }, true},
+		{"state-dir under lib", func(c *InjectorConfig) { c.StateDir = "/lib/x86_64-linux-gnu" }, true},
+		{"state-dir sharing a system prefix", func(c *InjectorConfig) { c.StateDir = "/usrdata" }, false},
 		// Only exact system directories are reserved; a nested path is fine.
 		{"state-dir under a system dir", func(c *InjectorConfig) { c.StateDir = "/var/lib/berth" }, false},
 		{"plaintext api server", func(c *InjectorConfig) { c.APIServer = "http://berth.example:8443" }, true},
