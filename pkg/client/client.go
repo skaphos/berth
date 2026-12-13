@@ -57,7 +57,31 @@ func New(baseURL string, opts ...Option) *Client {
 		c.httpClient.Timeout = *c.timeout
 	}
 
+	// net/http keeps the Authorization header on a redirect to the same
+	// host, including an https -> http downgrade, which would put the bearer
+	// token on the wire in cleartext. Refuse that unless the caller supplied
+	// its own redirect policy.
+	if c.httpClient.CheckRedirect == nil {
+		c.httpClient.CheckRedirect = refuseInsecureRedirect
+	}
+
 	return c
+}
+
+// maxRedirects matches net/http's default redirect limit.
+const maxRedirects = 10
+
+// refuseInsecureRedirect is the client's default redirect policy: it follows
+// redirects like net/http does, but refuses one that would leave https, since
+// the bearer token would follow it in cleartext.
+func refuseInsecureRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	if req.URL.Scheme != "https" && via[0].URL.Scheme == "https" {
+		return fmt.Errorf("refusing redirect from https to %s://%s: the bearer token would be sent in cleartext", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
 }
 
 // Ping checks that the Berth API server is reachable by issuing an
