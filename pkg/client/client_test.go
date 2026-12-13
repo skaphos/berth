@@ -26,8 +26,11 @@ func TestNewAppliesOptionsAndTrimsBaseURL(t *testing.T) {
 	if got := client.apiKeyFunc(); got != "token" {
 		t.Fatalf("apiKey getter returned %q, want %q", got, "token")
 	}
-	if client.httpClient != httpClient {
-		t.Fatal("http client was not preserved")
+	if client.httpClient == httpClient {
+		t.Fatal("the supplied http client must be copied, not adopted")
+	}
+	if httpClient.Transport != nil || httpClient.CheckRedirect != nil {
+		t.Fatal("configuring the client must not mutate the supplied http client")
 	}
 
 	transport, ok := client.httpClient.Transport.(*http.Transport)
