@@ -60,7 +60,8 @@ func New(baseURL string, opts ...Option) *Client {
 	// net/http keeps the Authorization header on a redirect to the same
 	// host, including an https -> http downgrade, which would put the bearer
 	// token on the wire in cleartext. Refuse that unless the caller supplied
-	// its own redirect policy.
+	// its own redirect policy. c.httpClient is never the caller's own client
+	// (WithHTTPClient stores a copy), so this cannot leak into it.
 	if c.httpClient.CheckRedirect == nil {
 		c.httpClient.CheckRedirect = refuseInsecureRedirect
 	}

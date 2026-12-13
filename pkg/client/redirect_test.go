@@ -2,11 +2,13 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A redirect from the https API server to plain http must not be followed:
@@ -45,5 +47,35 @@ func TestFollowsHTTPSToHTTPSRedirect(t *testing.T) {
 
 	if err := New(tlsSrv.URL, WithHTTPClient(tlsSrv.Client())).Ping(context.Background()); err != nil {
 		t.Fatalf("Ping across an https redirect: %v", err)
+	}
+}
+
+// A client supplied through WithHTTPClient may be shared: installing the
+// redirect policy, a TLS config or a timeout must not alter it or its
+// transport, which would change behaviour for its other users and race with
+// their requests.
+func TestDoesNotMutateSuppliedHTTPClient(t *testing.T) {
+	transport := &http.Transport{}
+	supplied := &http.Client{Transport: transport, Timeout: time.Minute}
+
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	c := New("https://berth.example", WithHTTPClient(supplied), WithTLSConfig(cfg), WithTimeout(time.Second))
+
+	if supplied.CheckRedirect != nil {
+		t.Error("New installed its redirect policy on the caller's client")
+	}
+	if supplied.Timeout != time.Minute {
+		t.Errorf("caller's client Timeout = %v, want it left at 1m", supplied.Timeout)
+	}
+	// net/http may lazily fill in the original's ALPN settings (Clone runs
+	// its HTTP/2 setup), so check only that our config never lands there.
+	if supplied.Transport != transport || transport.TLSClientConfig == cfg {
+		t.Error("WithTLSConfig altered the caller's transport")
+	}
+	if got := c.httpClient.Transport.(*http.Transport).TLSClientConfig; got != cfg {
+		t.Error("the Client's own transport must carry the TLS config")
+	}
+	if c.httpClient.CheckRedirect == nil || c.httpClient.Timeout != time.Second {
+		t.Error("the Client's own copy must still carry the redirect policy and timeout")
 	}
 }

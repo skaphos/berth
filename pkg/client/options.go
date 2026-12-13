@@ -35,10 +35,16 @@ func WithAPIKeyFunc(getter func() string) Option {
 //
 // A supplied client's own Timeout is left alone unless [WithTimeout] is
 // also given, in which case the explicit value wins.
+//
+// The Client keeps a shallow copy, so the timeout, redirect policy and TLS
+// settings it applies never alter a client the caller shares elsewhere or
+// race with that client's in-flight requests. The copy shares the supplied
+// Transport and Jar.
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(c *Client) {
 		if httpClient != nil {
-			c.httpClient = httpClient
+			hc := *httpClient
+			c.httpClient = &hc
 		}
 	}
 }
@@ -68,9 +74,13 @@ func WithTLSConfig(cfg *tls.Config) Option {
 			return
 		}
 
+		// Clone rather than edit in place: the transport may belong to a
+		// client supplied through WithHTTPClient and be shared by its owner.
 		transport, ok := c.httpClient.Transport.(*http.Transport)
 		if !ok || transport == nil {
 			transport = http.DefaultTransport.(*http.Transport).Clone()
+		} else {
+			transport = transport.Clone()
 		}
 		transport.TLSClientConfig = cfg
 		c.httpClient.Transport = transport
