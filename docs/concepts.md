@@ -87,10 +87,14 @@ Two durations govern a lease's lifetime:
   `heartbeat = ttl - 1s` the margin to server-side expiry is one second, so any
   renewal slower than that leaves the server treating the lease as expired — a
   transient hiccup becomes definitive loss, and enforcement or handover fires.
-  After a failed renewal the helper does not wait a full heartbeat: it retries
-  at the midpoint of the remaining lease lifetime, so even at exactly half the
-  TTL the retry lands before the lease expires. Unset, the heartbeat defaults to
-  `ttl/3`. Operator-managed `BerthLease` resources are validated separately and
+  After a failed renewal the helper does not wait a full heartbeat: when the
+  midpoint of the remaining lease lifetime comes before the next heartbeat, it
+  retries then, so at exactly half the TTL a renewal that fails promptly is
+  retried while the lease is still live. The retry is best-effort, not a
+  guarantee: if the failed attempt itself used up most of the remaining time
+  (less than a quarter of a heartbeat left), no early retry is scheduled, and
+  the helper enforces at the local expiry deadline. Unset, the heartbeat
+  defaults to `ttl/3`. Operator-managed `BerthLease` resources are validated separately and
   only require the heartbeat to be shorter than the TTL; keep it at or below
   half the TTL there too for the same margin.
 
