@@ -81,6 +81,13 @@ func TestValidate(t *testing.T) {
 		// url.Parse reads this as Host ":8443" with an empty hostname, so a
 		// Host check alone would let a URL through that no request can reach.
 		{"api server with port but no host", func(c *Config) { c.APIServer = "https://:8443" }, true},
+		// pkg/client appends lease paths to the base URL, so a query or
+		// fragment (even an empty one) would misroute every request.
+		{"api server with query", func(c *Config) { c.APIServer = "https://berth.example?region=us" }, true},
+		{"api server with empty query", func(c *Config) { c.APIServer = "https://berth.example/?" }, true},
+		{"api server with fragment", func(c *Config) { c.APIServer = "https://berth.example#lease" }, true},
+		{"api server with empty fragment", func(c *Config) { c.APIServer = "https://berth.example#" }, true},
+		{"api server with path prefix", func(c *Config) { c.APIServer = "https://gw.example/berth" }, false},
 		{"unparseable api server", func(c *Config) { c.APIServer = "https://berth.example:%zz" }, true},
 		{"key and key file", func(c *Config) { c.APIKey = "k"; c.APIKeyFile = "/f" }, true},
 		{"signal without target", func(c *Config) { c.Enforce = EnforceSignal }, true},

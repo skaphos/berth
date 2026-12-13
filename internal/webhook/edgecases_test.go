@@ -365,6 +365,8 @@ func TestInjectorConfigValidate(t *testing.T) {
 		{"schemeless api server", func(c *InjectorConfig) { c.APIServer = "berth.example:8443" }, true},
 		{"api server without host", func(c *InjectorConfig) { c.APIServer = "https://" }, true},
 		{"api server with port but no host", func(c *InjectorConfig) { c.APIServer = "https://:8443" }, true},
+		{"api server with query", func(c *InjectorConfig) { c.APIServer = "https://berth.example?region=us" }, true},
+		{"api server with empty fragment", func(c *InjectorConfig) { c.APIServer = "https://berth.example#" }, true},
 		{"tls api server", func(c *InjectorConfig) { c.APIServer = "https://berth.example:8443" }, false},
 		// Empty stays legal: the URL may come from the pod environment.
 		{"absent api server", func(c *InjectorConfig) { c.APIServer = "" }, false},

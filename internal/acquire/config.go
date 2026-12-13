@@ -231,6 +231,14 @@ func ValidateAPIServerURL(raw string) error {
 	if u.Hostname() == "" {
 		return fmt.Errorf("api server URL %q must include a host", raw)
 	}
+	// pkg/client builds request URLs by appending lease paths to this base as
+	// strings, so a query would swallow the route and a fragment would hide
+	// it: requests would reach the wrong path. Check the raw text, because
+	// url.Parse leaves no trace of an empty query ("?") or fragment ("#").
+	if strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("api server URL %q must not contain a query or fragment; "+
+			"lease paths are appended to it", raw)
+	}
 	return nil
 }
 
