@@ -71,11 +71,12 @@ func (r *Renewer) Run(ctx context.Context) error {
 	}
 	r.log = r.log.With("holder", r.holder)
 	r.log.Info("sidecar starting", "held", r.held, "heartbeat", r.cfg.HeartbeatInterval, "ttl", r.cfg.TTL)
+	interval := r.cfg.HeartbeatInterval
 	if r.held && ctx.Err() == nil {
-		r.tickHeld(ctx)
+		interval = r.tickHeld(ctx)
 	}
 
-	ticker := time.NewTicker(r.cfg.HeartbeatInterval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	expiry := time.NewTimer(r.cfg.TTL)
 	defer expiry.Stop()
@@ -98,10 +99,18 @@ func (r *Renewer) Run(ctx context.Context) error {
 			r.log.Warn("local lease deadline reached; enforcing")
 			r.lose(ctx)
 		case <-ticker.C:
+			next := r.cfg.HeartbeatInterval
 			if r.held {
-				r.tickHeld(ctx)
+				next = r.tickHeld(ctx)
 			} else {
 				r.tickReacquire(ctx)
+			}
+			// Reset only on a change of cadence: resetting every tick would
+			// restart the period after each RPC and let the heartbeat drift
+			// later by the renewal latency.
+			if next != interval {
+				ticker.Reset(next)
+				interval = next
 			}
 		}
 	}
@@ -118,16 +127,34 @@ func (r *Renewer) tickCtx(ctx context.Context) (context.Context, context.CancelF
 	return context.WithDeadline(ctx, deadline)
 }
 
+// retryInterval picks when to retry after a transient renewal failure: the
+// midpoint of the remaining lease lifetime when that falls before the next
+// heartbeat, so a failed renewal is retried while the lease is still live.
+// Without it a heartbeat of exactly ttl/2 (the largest Validate accepts)
+// would retry at the local expiry deadline, where tickHeld can only enforce.
+// Below an eighth of the heartbeat the retry is not worth the churn; the
+// expiry timer in Run still enforces at the deadline.
+func (r *Renewer) retryInterval() time.Duration {
+	hb := r.cfg.HeartbeatInterval
+	half := r.expiresAt.Sub(r.now()) / 2
+	if half >= hb || half < hb/8 {
+		return hb
+	}
+	return half
+}
+
 // tickHeld renews the lease we believe we hold. On a definitive loss
 // (server says held by another, or a conflict) it enforces immediately.
 // On a transient error it keeps the main container running only until the
 // last-known expiry; past that point it can no longer prove at-most-once,
 // so it enforces. This is the failover-after-expiry guarantee (SKA-436).
-func (r *Renewer) tickHeld(ctx context.Context) {
+// It returns the interval until the next renewal attempt: the heartbeat,
+// or sooner after a transient failure (see retryInterval).
+func (r *Renewer) tickHeld(ctx context.Context) time.Duration {
 	started := r.now()
 	if !r.expiresAt.IsZero() && !started.Before(r.expiresAt) {
 		r.lose(ctx)
-		return
+		return r.cfg.HeartbeatInterval
 	}
 	rpcCtx, cancel := r.tickCtx(ctx)
 	defer cancel()
@@ -142,7 +169,9 @@ func (r *Renewer) tickHeld(ctx context.Context) {
 			r.log.Warn("renew failing past lease expiry; enforcing", "error", err, "expired_at", r.expiresAt)
 			r.lose(ctx)
 		} else {
-			r.log.Warn("renew failed; still within lease TTL, will retry", "error", err, "expires_at", r.expiresAt)
+			retry := r.retryInterval()
+			r.log.Warn("renew failed; still within lease TTL, will retry", "error", err, "expires_at", r.expiresAt, "retry_in", retry)
+			return retry
 		}
 	case !res.Acquired:
 		r.log.Warn("renew reports lease held by another: lease lost", "current_holder", res.Holder)
@@ -160,6 +189,7 @@ func (r *Renewer) tickHeld(ctx context.Context) {
 		}
 		r.log.Debug("lease renewed", "fencing_token", r.token, "expires_at", r.expiresAt)
 	}
+	return r.cfg.HeartbeatInterval
 }
 
 // tickReacquire runs while the main container is gated. It re-enforces

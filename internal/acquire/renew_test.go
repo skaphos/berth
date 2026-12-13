@@ -487,3 +487,84 @@ func TestRenewerPreservesExactExplicitHolder(t *testing.T) {
 		t.Fatal("shutdown changed holder or epoch")
 	}
 }
+
+// TestRunRetriesFailedRenewBeforeExpiryAtHalfTTL pins the boundary Validate
+// accepts: heartbeat = ttl/2. A renewal at t0 confirms the lease until
+// t0+ttl; if the next renewal (t0+ttl/2) fails, the regular cadence would
+// retry exactly at the local expiry deadline, where tickHeld can only
+// enforce. The retry must land while the lease is still live instead.
+func TestRunRetriesFailedRenewBeforeExpiryAtHalfTTL(t *testing.T) {
+	synctest.Test(t, testRunRetriesFailedRenewBeforeExpiryAtHalfTTL)
+}
+
+func testRunRetriesFailedRenewBeforeExpiryAtHalfTTL(t *testing.T) {
+	const ttl = 30 * time.Second
+	start := time.Now()
+	var calls []time.Duration
+	fc := &fakeClient{
+		renewFn: func(string, int32) (acquireResult, error) {
+			calls = append(calls, time.Since(start))
+			if len(calls) == 2 {
+				return acquireResult{}, errors.New("network blip")
+			}
+			return acquired(3, ttl), nil
+		},
+	}
+	r, state := newTestRenewer(t, fc)
+	r.cfg.TTL = ttl
+	r.cfg.HeartbeatInterval = ttl / 2
+	if err := r.cfg.Validate(); err != nil {
+		t.Fatalf("heartbeat = ttl/2 must be a valid config: %v", err)
+	}
+	if err := state.WriteAcquired(r.cfg.Holder(), 1); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	// Past the first lease's local expiry (t0+30s) with margin.
+	time.Sleep(40 * time.Second)
+	synctest.Wait()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned %v, want nil on graceful shutdown", err)
+	}
+
+	if len(calls) < 3 {
+		t.Fatalf("renew calls = %d at %v, want a retry after the failed renewal", len(calls), calls)
+	}
+	if retry := calls[2]; retry >= ttl {
+		t.Fatalf("retry after the failed renewal ran at %v, want before the local expiry at %v", retry, ttl)
+	}
+	if !r.held {
+		t.Error("a single failed renewal at heartbeat = ttl/2 must not lose the lease")
+	}
+}
+
+func TestRetryIntervalAfterTransientFailure(t *testing.T) {
+	r, _ := newTestRenewer(t, &fakeClient{})
+	r.cfg.HeartbeatInterval = 15 * time.Second
+	now := time.Now()
+	r.now = func() time.Time { return now }
+
+	cases := []struct {
+		name      string
+		remaining time.Duration
+		want      time.Duration
+	}{
+		{"midpoint when it precedes the next heartbeat", 15 * time.Second, 7500 * time.Millisecond},
+		{"regular heartbeat when the lease outlives two of them", 40 * time.Second, 15 * time.Second},
+		{"regular heartbeat when the midpoint is below the floor", time.Second, 15 * time.Second},
+		{"regular heartbeat when already expired", -time.Second, 15 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r.expiresAt = now.Add(tc.remaining)
+			if got := r.retryInterval(); got != tc.want {
+				t.Errorf("retryInterval() with %v remaining = %v, want %v", tc.remaining, got, tc.want)
+			}
+		})
+	}
+}
